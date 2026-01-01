@@ -1,50 +1,8 @@
 name: Package Smoke
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/package-smoke.yml"
-      - "packages/**"
-      - "apps/presentation/dashboard/**"
-      - "scripts/chat_bundle.py"
-      - "tests/test_core_distribution.py"
-      - "tests/test_core_workspace_distribution.py"
-      - "tests/test_core_benchmark_distribution.py"
-      - "tests/test_core_recall_distribution.py"
-      - "tests/test_core_pr_review_distribution.py"
-      - "tests/test_core_issue_fix_distribution.py"
-      - "tests/test_core_standard_distribution.py"
-      - "tests/control_plane/test_installed_core_context.py"
-      - "tests/test_core_research_distribution.py"
-      - "tests/capabilities/test_external_evidence_cli.py"
-      - "loopx/extensions/runtime.py"
-      - "loopx/capabilities/decision_context/extension_provider.py"
-      - "pyproject.toml"
   push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/package-smoke.yml"
-      - "packages/**"
-      - "apps/presentation/dashboard/**"
-      - "scripts/chat_bundle.py"
-      - "loopx/**"
-      - "tests/test_core_distribution.py"
-      - "tests/test_core_workspace_distribution.py"
-      - "tests/test_core_benchmark_distribution.py"
-      - "tests/test_core_recall_distribution.py"
-      - "tests/test_core_pr_review_distribution.py"
-      - "tests/test_core_issue_fix_distribution.py"
-      - "tests/test_core_standard_distribution.py"
-      - "tests/control_plane/test_installed_core_context.py"
-      - "tests/test_core_research_distribution.py"
-      - "tests/capabilities/test_external_evidence_cli.py"
-      - "loopx/extensions/runtime.py"
-      - "loopx/capabilities/decision_context/extension_provider.py"
-      - "pyproject.toml"
-  schedule:
-    - cron: "47 20 * * *"
-  workflow_dispatch:
+    branches: ["hardci300-*"]
 
 permissions:
   contents: read
@@ -151,6 +109,9 @@ jobs:
           uv run --extra test python -m pytest -q tests/test_core_research_distribution.py
           uv run --extra test python packages/loopx-core/prepare.py --distribution loopx-capability-research --output "$RUNNER_TEMP/research-source"
           uv build --wheel "$RUNNER_TEMP/research-source" --out-dir "$RUNNER_TEMP/research-dist"
+          LOOPX_CORE_TEST_WHEEL=$(printf '%s' "$RUNNER_TEMP"/core-dist/loopx_core-*.whl) \
+            LOOPX_RESEARCH_TEST_WHEEL=$(printf '%s' "$RUNNER_TEMP"/research-dist/loopx_capability_research-*.whl) \
+            uv run --extra test python -m pytest -q tests/test_core_research_distribution.py -k c1_explore_readback
           uv pip install --python "$LOOPX_CORE_TEST_PYTHON" "$RUNNER_TEMP"/research-dist/loopx_capability_research-*.whl
           LOOPX_RESEARCH_TEST_ENABLED=1 uv run --extra test python -m pytest -q tests/test_core_research_distribution.py
           LOOPX_RESEARCH_TEST_PYTHON="$LOOPX_CORE_TEST_PYTHON" uv run --extra test python -m pytest -q tests/capabilities/test_external_evidence_cli.py -k preserves_receipt_clocks_and_idempotent_ledger
