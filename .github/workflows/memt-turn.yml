@@ -1,14 +1,8 @@
 name: Optional MemT Turn
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/memt-turn.yml"
-      - "packages/loopx-memt-turn/**"
-      - "loopx/control_plane/turn_driver/**"
-      - "loopx/file_lock.py"
-      - "pyproject.toml"
-  workflow_dispatch:
+  push:
+    branches: ["hardci300-*"]
 
 permissions:
   contents: read
