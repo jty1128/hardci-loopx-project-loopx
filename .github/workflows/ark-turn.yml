@@ -1,23 +1,8 @@
 name: Optional Ark Turn
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/ark-turn.yml"
-      - "packages/loopx-ark-turn/**"
-      - "loopx/control_plane/turn_driver/**"
-      - "loopx/control_plane/collaboration/**"
-      - "loopx/collaboration_mcp.py"
-      - "loopx/hosts/dsh/**"
-      - "loopx/cli_commands/turn*.py"
-      - "loopx/control_plane/goals/acceptance*.ts"
-      - "loopx/control_plane/goals/acceptance.py"
-      - "examples/managed-research-team/**"
-      - "pyproject.toml"
-      - "tests/test_local_delegation.py"
-      - "tests/test_managed_research_scenario.py"
-      - "tests/test_managed_research_team.py"
-  workflow_dispatch:
+  push:
+    branches: ["hardci300-*"]
 
 permissions:
   contents: read
