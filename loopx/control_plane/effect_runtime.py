@@ -5,7 +5,6 @@ import json
 import os
 import secrets
 import socket
-import sys
 import subprocess
 import sys
 import tempfile
