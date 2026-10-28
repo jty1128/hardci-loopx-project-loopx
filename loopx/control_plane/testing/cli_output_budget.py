@@ -143,20 +143,16 @@ CLI_OUTPUT_BUDGET_SPECS: tuple[CliOutputBudgetSpec, ...] = (
         semantic_json_keys=("interaction_contract", "scheduler_hint", "selected_todo"),
         markdown_anchor="# LoopX Quota Should Run",
         max_chars={
-            # The same explicitly imported fixture on base/head emits 24,099
-            # JSON chars. Keep canonical provenance and complete User context.
-            "small": {"json": 25_000, "markdown": 10_000},
-            # Same 36-Todo / 12-run source: 38,432 -> 39,101 chars with
-            # objective/evidence guidance; small and multi-agent paths unchanged.
-            # Per-Todo and fixed semantic growth are accounted for separately.
-            # Canonical source witnesses use the full Markdown context carrier;
-            # the unchanged 36-Todo fixture emits 10,225 chars / 166 lines.
-            # Native Windows paired base/head both emit 40,701 JSON chars.
-            # Retain complete routes/context and bounded host-path headroom;
-            # line, per-Todo/fixed growth and all other ceilings stay unchanged.
-            "crowded": {"json": 42_000, "markdown": 10_500},
-            # Matched canonical base/head both emit 24,820 JSON characters.
-            "multi_agent": {"json": 25_500, "markdown": 7_000},
+            # Native Windows matched main/candidate: 23,291 -> 28,001 chars;
+            # CI's longer host paths reach 28,334. Preserve the original read
+            # basis, Turn receipt and memory-call observation. This display
+            # ceiling does not change execution quota or the production SLO.
+            "small": {"json": 30_000, "markdown": 10_000},
+            # The same 36-Todo fixture now carries its admitted replan source:
+            # Windows 35,862 -> 43,202 chars. Per-Todo/fixed growth is unchanged.
+            "crowded": {"json": 46_000, "markdown": 10_500},
+            # Windows main already emits 25,852 (CI 25,975); candidate 27,984.
+            "multi_agent": {"json": 29_500, "markdown": 7_000},
         },
         max_lines={
             "small": {"json": 600, "markdown": 190},
