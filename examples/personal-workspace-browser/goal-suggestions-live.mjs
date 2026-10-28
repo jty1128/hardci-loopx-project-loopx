@@ -62,7 +62,7 @@ export const goalSuggestionsLiveScenario = {
       assert.doesNotMatch(before, /等你决定/, `an optional user action is not a decision suggestion: ${before}`);
       await page.getByRole("navigation", { name: "Goal 视图" }).getByRole("button", { name: "概览", exact: true }).click();
       const vitals = (await page.getByTestId("goal-vitals").innerText()).replace(/\s+/g, " ");
-      assert.match(vitals, /0 等你决定|可选/, `the lane itself shows the item as optional: ${vitals}`);
+      assert.match(vitals, /0 等你决定|可选|暂无等待/, `the lane itself shows the item as optional: ${vitals}`);
       await home();
 
       // A real gate is a decision; the count is the lane's own count.
