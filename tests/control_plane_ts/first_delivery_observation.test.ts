@@ -131,3 +131,21 @@ test("an unassignable malformed receipt name is scoped unavailable evidence", as
     assert.equal(fs.readFileSync(path, "utf8"), "{");
   } finally {await fsp.rm(f.root, {recursive: true, force: true});}
 });
+
+test("the existing identity owner rejects forged effects and retains opaque historical facts", async () => {
+  const f = await fixture(1, "intact", true);
+  try {
+    const name = createHash("sha256").update(String(f.identities[0].effect_id)).digest("hex") + ".json";
+    const path = join(f.root, "goals", goal, "checkpoint-contexts", name);
+    const receipt = JSON.parse(fs.readFileSync(path, "utf8"));
+    receipt.identity = {...receipt.identity, historical_note: "retained opaque fact"};
+    await fsp.writeFile(path, JSON.stringify(receipt));
+    const observed = await observe(f.request) as JsonObject;
+    assert.deepEqual(observed.settlement_identity, receipt.identity);
+    receipt.identity.effect_id = "forged-effect";
+    await fsp.writeFile(path, JSON.stringify(receipt));
+    const rejected = await observe(f.request) as JsonObject;
+    assert.equal(rejected.stage, "observation_unavailable");
+    assert.equal(rejected.settlement_identity, undefined);
+  } finally {await fsp.rm(f.root, {recursive: true, force: true});}
+});

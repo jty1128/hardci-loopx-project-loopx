@@ -1,10 +1,10 @@
 /** Receipt-backed delivery observation; never settlement or direction authority. */
 import type {JsonObject} from "../effect_program.ts";
-import {settlementIdentityPayload} from "../effect_program.ts";
+import {settlementIdentityFromPlan, SETTLEMENT_IDENTITY_SCHEMA_VERSION, SCOPED_SETTLEMENT_IDENTITY_SCHEMA_VERSION} from "../effect_program.ts";
 import {createHash} from "node:crypto";
 import {readFileSync, readdirSync} from "node:fs";
 import {basename, join} from "node:path";
-import {jsonObject, requireJsonObject, requireNonEmptyString} from "../runtime_decode.ts";
+import {jsonObject, requireJsonObject} from "../runtime_decode.ts";
 import {originalTurnRequestsNoFollowup} from "../todos/completion_state.ts";
 import {canonicalAuthoritySha256} from "../coordination/authority_store_codec.ts";
 import {inspectCheckpointReadHistoryFromRows, readCheckpointHistoryRows} from "../goals/checkpoint_commit.ts";
@@ -47,12 +47,11 @@ export async function observeFirstDelivery(value: unknown): Promise<JsonObject |
       if (typeof binding?.agent_id === "string" && binding.agent_id && request.agent_id != null && binding.agent_id !== request.agent_id) continue;
       try {
         if (!binding) throw new TypeError("missing identity");
-        const identity = settlementIdentityPayload({goal_id: requireNonEmptyString(binding.goal_id, "goal_id"),
-          agent_id: requireNonEmptyString(binding.agent_id, "agent_id"),
-          turn_instance_id: requireNonEmptyString(binding.turn_instance_id, "turn_instance_id"),
-          todo_id: binding.todo_id as string, replan_obligation_id: binding.replan_obligation_id as string});
+        const decoded = settlementIdentityFromPlan({settlement_plan: {identity: binding}});
+        if (decoded.failure !== null || ![SETTLEMENT_IDENTITY_SCHEMA_VERSION, SCOPED_SETTLEMENT_IDENTITY_SCHEMA_VERSION]
+            .includes(String(binding.schema_version))) throw new TypeError("invalid identity");
+        const identity = binding; // Retain original facts; do not normalize historical metadata away.
         if (receipt.schema_version !== "checkpoint_read_context_v2" || identity.goal_id !== goal ||
-            canonicalAuthoritySha256(identity) !== canonicalAuthoritySha256(binding) ||
             receiptName(identity, receipt.purpose === "delivery_result") !== name) throw new TypeError("invalid binding");
         identities.set(String(identity.effect_id), identity);
       } catch { errors.push({scope: "goal", code: "checkpoint_receipt_invalid", receipt: name.slice(0, -5)}); }
