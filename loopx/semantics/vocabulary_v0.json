@@ -224,6 +224,8 @@
         "loopx/control_plane/turn_driver/executor.py::_run_task_validator",
         "loopx/control_plane/turn_driver/executor.py::_task_validation_receipt",
         "loopx/control_plane/turn_driver/executor.py::_task_validation_stage",
+        "loopx/control_plane/turn_driver/executor.py::_retain_result_for_revalidation",
+        "loopx/control_plane/turn_driver/executor.py::_terminal_result_validation_failure",
         "loopx/control_plane/turn_driver/transaction.py::_result_kind"
       ],
       "call_producers": {

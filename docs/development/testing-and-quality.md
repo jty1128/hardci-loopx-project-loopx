@@ -1318,6 +1318,45 @@ fixture 的 selected Todo 不在 runnable 集合，human gate 没有 selected To
 要求、有意义备选项及末尾约束验证选择与后续工作；计入全部批读/恢复成本。新必读契约
 合格前，当前完整上下文 preflight 保持生效，不能靠删候选或首屏变小宣称收益。
 
+#### Original-Turn admission qualification
+
+Keep the first admitted result basis and its replay/settlement identity in the
+caller output. A matched native Windows measurement of main `f5e9be367` and
+candidate `9394b2395` used the unchanged File fixture, Python 3.11 and Node 22.22.3:
+
+| quota JSON scenario | main | candidate | Previous ceiling | Revised ceiling |
+| --- | ---: | ---: | ---: | ---: |
+| One Todo | 23,291 | 28,001 | 25,000 | 30,000 |
+| 36 Todos / 12 runs | 35,862 | 43,202 | 42,000 | 46,000 |
+| 18 Todos / three Agents | 25,852 | 27,984 | 25,500 | 29,500 |
+
+The failed Windows CI host emitted 28,334 characters for the one-Todo candidate;
+its main multi-Agent observation was already 25,975. Preserve both failures.
+The added information is the original read basis, causal admission/replan
+receipt, original-work progress readback and memory-call observation; the replan also carries the current planning
+choice. Do not remove these inputs to meet an older presentation ceiling.
+
+The differential permits only measured carrier growth on a matching first
+admission transition. It still rejects repeated growth, mismatched original
+identity, other surfaces, action changes and oversized carriers. Selector views
+must compare the same explicitly admitted Turn, rather than an unbound planning
+choice on one revision with a restored original Turn on the other. Status's
+original-work progress remains a readback, never Goal acceptance.
+
+The unchanged 96-row candidate completed its assertions in a diagnostic run;
+CLI calls alone took 250 seconds, exceeding the former 240-second child bound.
+A loaded Windows rerun exceeded 300 seconds; retain that timeout as a failure.
+The qualification child bound is 420 seconds, with 960 seconds for two children
+and checkout/cleanup. These are bounded test-batch limits, not a production
+latency qualification or a change to execution quota, product timeouts or the
+8,192-byte Turn Envelope diagnostic. Per-Todo growth, fixed replan growth,
+Markdown/line ceilings and complete action/semantic checks stay independent.
+
+原 Turn 验收保留首次读取依据、原身份、重规划来源和记忆调用状态。相同 Windows
+负载的新增成本及原失败如表所示；仅按实际内容核算一次迁移，不允许用新标记放宽
+重复增长或动作变化。展示 selector 必须比较同一已准入 Turn；测试批次时限不代表
+产品性能或 Goal 达成，也不改变执行配额、产品超时和生产 Envelope 诊断。
+
 Complete registry routes exposed an existing brief heartbeat regression on the
 unchanged 128-character-root fixture. Commit
 `fb20c153ba2c2a7376efe68091a76ca470effbde` added those routes: its immediate parent
@@ -2274,3 +2313,35 @@ ids, reason codes, digests, and public-safe semantic projections.
 
 禁止提交凭证、私有状态、原始 benchmark 材料、模型响应、本地绝对路径或生成日志。
 优先保留紧凑 fixture id、reason code、digest 和公开安全语义投影。
+
+### Recovery transport budget decision / 恢复运输层预算决策
+
+The recovery revision compares the same source-line and AST workload against
+target main `d52f2e153a0a5abb2f9c469ad78f0beccfe3aae8`:
+
+| Existing module | Target lines | Recovery candidate ceiling |
+| --- | ---: | ---: |
+| `chat_agent.py` | 2005 | 2032 |
+| `chat_runtime.py` | 2319 | 2322 |
+| `chat_store.py` | 2003 | 2006 |
+| `collaboration_mcp.py` | 2058 | 2083 |
+
+These exact ceilings retain 58 lines of active caller/receipt transport across
+four existing surfaces; none is unused scaffolding or duplicated policy.
+Splitting a 3-line binding into a new module would increase navigation without
+localizing a separate owner. The larger Turn executor instead moves preview,
+terminal recovery and work-input IO to their existing owners: its candidate is
+1882 lines, below the unchanged 2000-line ceiling. Function statement/decision
+limits remain unchanged. The cadence dependency exception covers only the
+existing configuration owner's read, not a second policy or authority owner;
+its retirement is explicit injection from the CLI/source composition boundary.
+Source ratios and a passing ratchet do not establish behavior parity: cold
+recovery, validation, Stop, quota, real providers and packaged entrypoints still
+need their independent checks.
+
+这次预算比较使用相同源码行数/AST 口径。四个既有调用界面共增加 58 行有效绑定运输，
+精确提高其已有 ceiling；没有删除有用指令，也没有因 3 行绑定另建无独立职责的模块。
+较大的执行器则实际拆回现有 owner，候选 1882 行，仍低于未放宽的 2000 行上限；
+函数语句数与决策数限制保持原值。cadence 例外只覆盖读取既有配置 owner，退休方向
+是从 CLI/source 组合根注入已解析配置，不允许新增政策或执行权。预算通过与代码量
+变化不证明行为保持，仍须独立执行冷恢复、验证、停止、额度、真实 provider 与打包入口。

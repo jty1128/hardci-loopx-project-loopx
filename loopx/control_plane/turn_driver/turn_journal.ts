@@ -346,7 +346,7 @@ function hasExactKeys(value: JsonObject, expected: readonly string[]): boolean {
     expected.every((key) => Object.hasOwn(value, key));
 }
 
-function hostRetryPolicyCheck(journal: JsonObject): TurnRecoveryCheck | null {
+export function hostRetryPolicyCheck(journal: JsonObject): TurnRecoveryCheck | null {
   if (!Object.hasOwn(journal, "host_failure")) return null;
   const failure = asObject(journal.host_failure);
   const retry = asObject(failure.retry);

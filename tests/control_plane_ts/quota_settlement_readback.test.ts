@@ -1,3 +1,4 @@
+import { verifyReentrySettlement } from "../../loopx/control_plane/coordination/todo_terminal_reentry.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -28,6 +29,7 @@ import {
   QUOTA_SETTLEMENT_READBACK_REQUEST_SCHEMA,
   readQuotaSettlement,
   readQuotaSettlementSnapshot,
+  selectDefaultResultWorkTurn,
 } from "../../loopx/control_plane/quota/settlement_readback.ts";
 import {
   PRIOR_HOST_TURN_CLOSEOUT_PREFLIGHT_REQUEST_SCHEMA,
@@ -447,6 +449,26 @@ async function appendHistory(targetRoot: string, sourceRoot: string): Promise<vo
   }
 }
 
+test("ordinary result receipt is absent terminal evidence; contradictory terminal evidence stays unknown", async () => {
+  const root = await fixture({writeback: true, spend: true, completion: true});
+  try {
+    const ordinary = await readQuotaSettlement(request(root));
+    const terminal = requireJsonObject(ordinary.terminal_closeout, "terminal result");
+    assert.equal(requireJsonObject(requireJsonObject(terminal.result, "terminal result payload").failure,
+      "terminal failure").kind, "receipt_missing");
+    const path = join(root, "goals", goalId, "rollout-event-log.jsonl");
+    const rows = (await readFile(path, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    const completion = rows.find(row => row.event_kind === "todo_complete");
+    completion.status = "terminal_no_followup";
+    delete completion.details.no_followup;
+    await writeFile(path, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+    const conflicting = await readQuotaSettlement(request(root));
+    const rejected = requireJsonObject(conflicting.terminal_closeout, "terminal result");
+    assert.equal(requireJsonObject(requireJsonObject(rejected.result, "terminal result payload").failure,
+      "terminal failure").kind, "effect_outcome_unknown");
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
 function request(runtimeRoot: string, overrides: Record<string, unknown> = {}) {
   return {
     schema_version: QUOTA_SETTLEMENT_READBACK_REQUEST_SCHEMA,
@@ -461,6 +483,30 @@ function request(runtimeRoot: string, overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+test("work inference excludes only settled selected planning, preserving ordinary progress recovery", async () => {
+  for (const planned of [false, true]) {
+    const root = await fixture({writeback: true, spend: true,
+      visionCheckpoint: {schema_version: "vision_checkpoint_v0", agent_id: agentId,
+        satisfied: true, delivery_boundary: "semantic_closeout",
+        triggers: [{kind: "material_delivery_outcome", delivery_outcome: "outcome_progress"}]},
+      ...(planned ? {autonomousReplanAck: {schema_version: "autonomous_replan_ack_v0",
+        recorded: true, semantic_delta: {schema_version: "replan_semantic_delta_v0", accepted: true}}} : {}),
+    });
+    try {
+      const path = join(root, "goals", goalId, "rollout-event-log.jsonl");
+      const events = (await readFile(path, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+      const guard = events.find(event => event.event_kind === "quota_should_run");
+      guard.details.result_freshness = "turn_result_freshness_required_v1";
+      guard.details.semantic_replan_obligation_id = planned ? "replan-0000000000000001" : null;
+      await writeFile(path, events.map(event => JSON.stringify(event)).join("\n") + "\n");
+      assert.equal((await readQuotaSettlement(request(root))).replay_phase, "settled");
+      const selection = request(root, {todo: {status: "open"}});
+      assert.equal((await selectDefaultResultWorkTurn(selection)).turn_instance_id, planned ? null : turnId);
+      assert.equal((await selectDefaultResultWorkTurn({...selection, pending_only: true})).turn_instance_id, null);
+    } finally { await rm(root, {recursive: true, force: true}); }
+  }
+});
 
 function sourceGuardPath(registryPath: string): string {
   const digest = createHash("sha256").update(goalId, "utf8").digest("hex");
@@ -2144,4 +2190,26 @@ test("history retry qualification preserves its original aware clock and exact e
     assert.deepEqual((await read([bounded], "2026-01-01T00:00:30Z")).active_retry_indexes, expected);
   }
   await assert.rejects(read([run], 123), /observation clock/);
+});
+
+test("terminal reentry resolves original opaque Turn and full effect identities", async () => {
+  const root = await fixture({writeback: true, spend: true});
+  const request = {goal_id: goalId, todo_id: todoId, actor_agent_id: agentId};
+  for (const key of [turnId, identity.effect_id]) {
+    await verifyReentrySettlement(root, {...request, requested_completion_turn_key: key});
+  }
+  for (const changed of [{todo_id: "todo_other"}, {actor_agent_id: "other"}, {goal_id: "other"}]) {
+    await assert.rejects(verifyReentrySettlement(root, {...request, ...changed,
+      requested_completion_turn_key: turnId}));
+  }
+  await assert.rejects(verifyReentrySettlement(root, {...request,
+    requested_completion_turn_key: "unrecorded-opaque-turn"}));
+});
+
+test("opaque Turn reentry still requires original writeback and spend", async () => {
+  for (const options of [{writeback: true}, {spend: true}, {}]) {
+    const root = await fixture(options);
+    await assert.rejects(verifyReentrySettlement(root, {goal_id: goalId,
+      todo_id: todoId, actor_agent_id: agentId, requested_completion_turn_key: turnId}));
+  }
 });
