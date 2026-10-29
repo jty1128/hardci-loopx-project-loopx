@@ -23,7 +23,10 @@ INTERFACE_BUDGET_CHARS = {
     # The same generic CLI + 320-char scope with explicit runtime also needs
     # 5,715 chars; retain those routes instead of shortening the instructions.
     "brief": 5_800,
-    "thin": 4_500,
+    # The same 320-char scope and three observed capabilities measure 4,485
+    # before explicit failed-guard recovery, 4,574 after. Preserve no-work/no-
+    # spend, authority and original-Turn recovery rather than deleting guidance.
+    "thin": 4_600,
     "visible_goal": 4_000,
 }
 NATIVE_GOAL_HOST_MAX_CHARS = INTERFACE_BUDGET_CHARS["visible_goal"]
