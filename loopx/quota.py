@@ -1225,6 +1225,7 @@ def record_quota_scheduler_ack(
     before_decision: Mapping[str, Any] | None = None,
     turn_instance_id: str | None = None,
     goal_ref: Mapping[str, Any] | None = None,
+    registry_path: Path | None = None,
 ) -> dict[str, Any]:
     safe_goal_id = _validate_goal_id_path_segment(str(goal_id or ""))
     safe_agent_id = normalize_todo_claimed_by(agent_id)
@@ -1261,6 +1262,7 @@ def record_quota_scheduler_ack(
         host_match_observed=host_match_observed,
         turn_instance_id=turn_instance_id,
         goal_ref=goal_ref,
+        registry_path=registry_path,
     )
 
 

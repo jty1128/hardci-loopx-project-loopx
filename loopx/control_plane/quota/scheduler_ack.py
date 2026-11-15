@@ -187,12 +187,14 @@ def _run_native_followup(
     reason_summary: str | None,
     turn_instance_id: str | None = None,
     goal_ref: Mapping[str, object] | None = None,
+    registry_path: Path | None = None,
 ) -> dict[str, Any]:
     """Decision-free compatibility transport for in-process Python callers."""
 
     request = {
         "schema_version": _FOLLOWUP_REQUEST_SCHEMA,
         "runtime_root": str(runtime_root),
+        "registry_path": str(registry_path) if registry_path is not None else None,
         "goal_ref": dict(goal_ref) if goal_ref is not None else None,
         "turn_instance_id": turn_instance_id,
         "require_heartbeat_receipt": bool(turn_instance_id),
@@ -304,6 +306,7 @@ def record_quota_scheduler_ack_for_decision(
     host_match_observed: bool = False,
     turn_instance_id: str | None = None,
     goal_ref: Mapping[str, object] | None = None,
+    registry_path: Path | None = None,
 ) -> dict[str, Any]:
     state_key = _followup_state_key(before, surface=surface, state_key=state_key)
     safe_agent_id = normalize_todo_claimed_by(agent_id)
@@ -375,6 +378,7 @@ def record_quota_scheduler_ack_for_decision(
             reason_summary=reason_summary,
             turn_instance_id=turn_instance_id,
             goal_ref=goal_ref,
+            registry_path=registry_path,
         )
     except ValueError as exc:
         return _failure_payload(
@@ -406,6 +410,7 @@ def record_quota_scheduler_failure_for_decision(
     generated_at: str | None = None,
     turn_instance_id: str | None = None,
     goal_ref: Mapping[str, object] | None = None,
+    registry_path: Path | None = None,
 ) -> dict[str, Any]:
     state_key = _followup_state_key(before, surface=surface, state_key=state_key)
     safe_agent_id = normalize_todo_claimed_by(agent_id)
@@ -455,6 +460,7 @@ def record_quota_scheduler_failure_for_decision(
             reason_summary=None,
             turn_instance_id=turn_instance_id,
             goal_ref=goal_ref,
+            registry_path=registry_path,
         )
     except ValueError as exc:
         return _failure_payload(

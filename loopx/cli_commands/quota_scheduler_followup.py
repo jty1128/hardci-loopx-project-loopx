@@ -206,6 +206,7 @@ def build_scheduler_followup_payload(
             failure_kind=args.failure_kind,
             turn_instance_id=turn_instance_id,
             goal_ref=goal_ref,
+            registry_path=registry_path,
         )
     return record_quota_scheduler_ack(
         status_payload,
@@ -228,4 +229,5 @@ def build_scheduler_followup_payload(
         before_decision=before_decision,
         turn_instance_id=turn_instance_id,
         goal_ref=goal_ref,
+        registry_path=registry_path,
     )

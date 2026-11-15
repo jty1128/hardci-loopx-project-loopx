@@ -32,6 +32,13 @@ export interface GoalRolloutEventSnapshot {
   readonly runtimeRoot: string;
   readonly goalId: string;
   readonly events: readonly JsonObject[];
+  /** Physical line of each event, in `events` order. */
+  readonly eventLines: readonly number[];
+  /** Complete leading members of damaged lines, with their line numbers. */
+  readonly malformedLines: readonly Readonly<{
+    line: number;
+    members: readonly (readonly [string, unknown])[];
+  }>[];
   readonly firstStrictErrorLine: number | null;
 }
 
@@ -85,6 +92,8 @@ export async function readGoalRolloutEventSnapshot(
   );
   return snapshot === null ? null : {
     runtimeRoot, goalId, events: snapshot.records,
+    eventLines: snapshot.recordLines,
+    malformedLines: snapshot.malformedLines,
     firstStrictErrorLine: snapshot.firstErrorLine,
   };
 }
@@ -188,6 +197,59 @@ function scopedHeartbeatReceipts(
   );
 }
 
+const ADMISSION_IDENTITY_MEMBERS = [
+  "schema_version",
+  "event_kind",
+  "goal_id",
+  "agent_id",
+  "run_id",
+  "goal_ref",
+] as const;
+
+/**
+ * The committed Turn admission a newline-terminated line still proves after a
+ * later member was damaged.
+ *
+ * Only completely parsed identity members count.  A line whose Turn identity is
+ * absent, torn or duplicated proves no admission, so a stray write cannot
+ * manufacture a successor; a line whose finished summary was corrupted still
+ * proves the Turn its owner committed.
+ */
+function malformedAdmissionRunId(
+  members: readonly (readonly [string, unknown])[],
+  goalId: string,
+  agentId: string,
+  goalRef: JsonObject | null,
+): string | null {
+  const fields = new Map<string, unknown>();
+  for (const [key, value] of members) {
+    if (
+      fields.has(key) &&
+      (ADMISSION_IDENTITY_MEMBERS as readonly string[]).includes(key)
+    ) {
+      return null;
+    }
+    fields.set(key, value);
+  }
+  if (fields.get("schema_version") !== ROLLOUT_EVENT_SCHEMA_VERSION) return null;
+  if (fields.get("event_kind") !== HEARTBEAT_RECEIPT_EVENT_KIND) return null;
+  if (fields.get("goal_id") !== goalId) return null;
+  if (fields.get("agent_id") !== agentId) return null;
+  const runId = fields.get("run_id");
+  if (typeof runId !== "string" || runId.trim().length === 0) return null;
+  if (goalRef === null) {
+    if (fields.has("goal_ref")) return null;
+  } else {
+    const eventGoalRef = jsonObject(fields.get("goal_ref"));
+    if (
+      eventGoalRef === null ||
+      eventGoalRef.goal_id !== goalRef.goal_id ||
+      eventGoalRef.goal_instance_id !== goalRef.goal_instance_id
+    ) return null;
+  }
+  return runId;
+}
+
 export async function heartbeatReceiptStatus(params: {
   runtimeRoot: string;
   goalId: string;
@@ -207,13 +269,23 @@ export async function heartbeatReceiptStatus(params: {
     params.agentId,
     goalRef,
   );
-  const firstIndex = receipts.findIndex(
-    (event) => event.run_id === params.turnInstanceId,
+  const receiptLines = snapshot.events
+    .map((event, index) => ({ event, line: snapshot.eventLines[index] }))
+    .filter(({ event }) => receipts.includes(event));
+  const firstIndex = receiptLines.findIndex(
+    ({ event }) => event.run_id === params.turnInstanceId,
   );
   if (firstIndex < 0) return "missing";
-  return receipts.slice(firstIndex + 1).some(
-    (event) => event.run_id !== params.turnInstanceId,
-  )
-    ? "stale"
-    : "fresh";
+  const originatingLine = receiptLines[firstIndex].line;
+  const laterReceipt = receiptLines.slice(firstIndex + 1).some(
+    ({ event }) => event.run_id !== params.turnInstanceId,
+  );
+  const laterAdmission = snapshot.malformedLines.some((damaged) => {
+    if (damaged.line <= originatingLine) return false;
+    const runId = malformedAdmissionRunId(
+      damaged.members, params.goalId, params.agentId, goalRef,
+    );
+    return runId !== null && runId !== params.turnInstanceId;
+  });
+  return laterReceipt || laterAdmission ? "stale" : "fresh";
 }

@@ -33,6 +33,7 @@ const FAILURE_CLASSIFICATION = "quota_scheduler_host_update_failure";
 export interface SchedulerHeartbeatFollowupRequest extends JsonObject {
   schema_version: typeof SCHEDULER_HEARTBEAT_FOLLOWUP_REQUEST_SCHEMA;
   runtime_root: string;
+  registry_path: string | null;
   goal_ref: JsonObject | null;
   turn_instance_id: string | null;
   require_heartbeat_receipt: boolean;
@@ -104,6 +105,7 @@ function requestObject(value: unknown): SchedulerHeartbeatFollowupRequest {
       );
     }
   }
+  const registryPath = optionalText(input.registry_path);
   const turnInstanceId = optionalText(input.turn_instance_id);
   const requireReceipt = input.require_heartbeat_receipt === undefined
     ? turnInstanceId !== null
@@ -117,6 +119,7 @@ function requestObject(value: unknown): SchedulerHeartbeatFollowupRequest {
   return {
     schema_version: SCHEDULER_HEARTBEAT_FOLLOWUP_REQUEST_SCHEMA,
     runtime_root: runtimeRoot,
+    registry_path: registryPath,
     goal_ref: goalRef,
     turn_instance_id: turnInstanceId,
     require_heartbeat_receipt: requireReceipt,
@@ -376,9 +379,10 @@ export async function evaluateSchedulerHeartbeatFollowup(
     heartbeatReceiptTurnInstanceId: request.require_heartbeat_receipt
       ? request.turn_instance_id
       : null,
-    heartbeatReceiptGoalRef: request.require_heartbeat_receipt
-      ? request.goal_ref
-      : null,
+    // A manual ACK carries no Turn fence, but a captured Goal lifetime still
+    // owns the state and replay scope it may write.
+    heartbeatReceiptGoalRef: request.goal_ref,
+    registryPath: request.registry_path,
   });
   const receiptStatus = commitReceiptFailureStatus(commit);
   if (receiptStatus !== null) return receiptFailure(request, receiptStatus);

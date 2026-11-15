@@ -143,6 +143,7 @@ interface CommitMetadata {
   effect_id: string;
   request_digest: string;
   operation: SchedulerHeartbeatCommitOperation;
+  goal_instance_id: string | null;
 }
 
 export interface SchedulerHeartbeatCommitResult extends JsonObject {
@@ -173,6 +174,8 @@ export interface SchedulerHeartbeatCommitResult extends JsonObject {
 export interface SchedulerHeartbeatCommitOptions {
   readonly heartbeatReceiptTurnInstanceId?: string | null;
   readonly heartbeatReceiptGoalRef?: JsonObject | null;
+  /** Project registry; supplies the current authoritative Goal lifetime. */
+  readonly registryPath?: string | null;
 }
 
 function stableValue(value: unknown): unknown {
@@ -474,6 +477,83 @@ function hostFactsRequest(value: unknown): {
   return { request, operation_id: operationId };
 }
 
+interface CurrentGoalInstance {
+  readonly kind: "legacy" | "absent" | "instance" | "ambiguous" | "unverifiable";
+  readonly goalInstanceId?: string;
+  readonly active?: boolean;
+  readonly issue?: string;
+}
+
+/**
+ * The registered Goal lifetime that owns scheduler writes right now.
+ *
+ * Only the registry declares a current instance; a legacy registry keeps the
+ * established goal-scoped path.  A registry that cannot be read is reported as
+ * legacy so an unreadable local file does not invent an instance.
+ */
+async function readCurrentGoalInstance(
+  registryPath: string,
+  goalId: string,
+): Promise<CurrentGoalInstance> {
+  let text: string;
+  try {
+    text = await readFile(registryPath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { kind: "absent" };
+    }
+    return {
+      kind: "unverifiable",
+      issue: "the project registry could not be read at commit time",
+    };
+  }
+  let root: unknown;
+  try {
+    root = JSON.parse(text);
+  } catch {
+    return {
+      kind: "unverifiable",
+      issue: "the project registry is not valid JSON at commit time",
+    };
+  }
+  const envelope = Array.isArray(root) && root.length === 2 ? root : null;
+  const header = envelope === null ? null : envelope[0];
+  const payload = envelope === null ? root : envelope[1];
+  if (header !== null && (
+    typeof header !== "object" || header === null ||
+    typeof (header as JsonObject).schema_version !== "string" ||
+    !String((header as JsonObject).schema_version)
+      .startsWith("loopx_project_registry_envelope_")
+  )) return { kind: "legacy" };
+  if (typeof payload !== "object" || payload === null) return { kind: "legacy" };
+  const goals = (payload as JsonObject).goals;
+  if (!Array.isArray(goals)) return { kind: "legacy" };
+  const matching = goals.filter((item) => (
+    typeof item === "object" && item !== null &&
+    (item as JsonObject).id === goalId
+  ));
+  if (matching.length === 0) return { kind: "absent" };
+  // One registry entry names one current lifetime.  Duplicate entries are not
+  // resolved by position: an arbitrary pick could authorize a superseded
+  // lifetime or silently switch the owner mid-commit.
+  if (matching.length > 1) {
+    return {
+      kind: "ambiguous",
+      issue: "the project registry lists the Goal more than once",
+    };
+  }
+  const goal = matching[0] as JsonObject;
+  const instanceId = goal.goal_instance_id;
+  if (typeof instanceId !== "string" || !/^ginst_[0-9a-f]{32}$/.test(instanceId)) {
+    return { kind: "legacy" };
+  }
+  return {
+    kind: "instance",
+    goalInstanceId: instanceId,
+    active: (goal as JsonObject).status === "active",
+  };
+}
+
 function commitMetadata(state: JsonObject | null): CommitMetadata | null {
   if (!state) return null;
   const value = state.heartbeat_commit;
@@ -492,6 +572,9 @@ function commitMetadata(state: JsonObject | null): CommitMetadata | null {
     effect_id: metadata.effect_id,
     request_digest: metadata.request_digest,
     operation: metadata.operation,
+    goal_instance_id: typeof metadata.goal_instance_id === "string"
+      ? metadata.goal_instance_id
+      : null,
   };
 }
 
@@ -499,6 +582,7 @@ function withCommitMetadata(
   state: JsonObject,
   request: SchedulerHeartbeatCommitRequest,
   digest: string,
+  goalInstanceId: string | null,
 ): JsonObject {
   return {
     ...state,
@@ -507,6 +591,7 @@ function withCommitMetadata(
       effect_id: request.effect_id,
       request_digest: digest,
       operation: request.operation,
+      ...(goalInstanceId === null ? {} : { goal_instance_id: goalInstanceId }),
     },
   };
 }
@@ -637,6 +722,7 @@ function buildAckState(
   existing: JsonObject | null,
   path: string,
   fingerprint: string,
+  goalInstanceId: string,
 ): { state: JsonObject; extra: Partial<SchedulerHeartbeatCommitResult> } |
   SchedulerHeartbeatCommitResult {
   if (request.ack_needed === false && request.apply_needed === false) {
@@ -727,7 +813,7 @@ function buildAckState(
     source: request.source,
     host_update_failures: priorFailures.length ? priorFailures : null,
   });
-  state = withCommitMetadata(state, request, fingerprint);
+  state = withCommitMetadata(state, request, fingerprint, goalInstanceId);
   return {
     state,
     extra: {
@@ -744,6 +830,7 @@ function buildHostFailureState(
   existing: JsonObject | null,
   path: string,
   fingerprint: string,
+  goalInstanceId: string,
 ): { state: JsonObject; extra: Partial<SchedulerHeartbeatCommitResult> } |
   SchedulerHeartbeatCommitResult {
   if (request.apply_needed !== true) {
@@ -810,7 +897,7 @@ function buildHostFailureState(
     host_update_failure: failure,
     host_update_failures: failures,
   });
-  state = withCommitMetadata(state, request, fingerprint);
+  state = withCommitMetadata(state, request, fingerprint, goalInstanceId);
   return {
     state,
     extra: {
@@ -854,6 +941,9 @@ export async function evaluateSchedulerHeartbeatCommit(
       );
     }
   }
+  const registryPath = options.registryPath === null || options.registryPath === undefined
+    ? null
+    : requiredString(options.registryPath, "registryPath").trim();
   const path = schedulerStatePath(request.runtime_root, request.scope);
   const fingerprint = requestDigest(request);
   // Legacy state stays read-only until the commit holds every applicable
@@ -870,6 +960,58 @@ export async function evaluateSchedulerHeartbeatCommit(
   const commit = async (): Promise<SchedulerHeartbeatCommitResult> => {
     const canonical = await readStateUnderLock(path, request.scope);
     let existing = canonical ?? loaded.state;
+    // One owner decides which Goal lifetime may still write scheduler state.
+    // The registry is read under the state lock, before any receipt or replay
+    // read, so an replaced or cancelled lifetime cannot overwrite or replay a
+    // newer instance's commit with the same Goal/Agent/surface/state key.
+    let goalInstanceId: string | null = null;
+    if (registryPath !== null && receiptGoalRef !== null) {
+      const current = await readCurrentGoalInstance(
+        registryPath, request.scope.goalId,
+      );
+      if (current.kind === "absent") {
+        return result(
+          request, path, "conflict", existing,
+          "scheduler writeback requires the registered Goal; it is not in the project registry",
+          { reason_code: "goal_instance_absent" },
+        );
+      }
+      if (current.kind === "unverifiable") {
+        return result(
+          request, path, "conflict", existing,
+          `the current Goal lifetime is not verifiable from the project registry: ${
+            current.issue ?? "unknown registry state"
+          }`,
+          { reason_code: "goal_instance_unverifiable" },
+        );
+      }
+      if (current.kind === "ambiguous") {
+        return result(
+          request, path, "conflict", existing,
+          `the current Goal lifetime is not verifiable from the project registry: ${
+            current.issue ?? "duplicate entries"
+          }`,
+          { reason_code: "goal_instance_ambiguous" },
+        );
+      }
+      if (current.kind === "instance") {
+        if (current.active !== true) {
+          return result(
+            request, path, "conflict", existing,
+            "the Goal is not active in the project registry; refusing scheduler writeback from its previous lifetime",
+            { reason_code: "goal_instance_inactive" },
+          );
+        }
+        if (receiptGoalRef.goal_instance_id !== current.goalInstanceId) {
+          return result(
+            request, path, "conflict", existing,
+            "heartbeat receipt belongs to a superseded Goal instance; refusing scheduler writeback",
+            { reason_code: "heartbeat_receipt_goal_instance_superseded" },
+          );
+        }
+        goalInstanceId = current.goalInstanceId;
+      }
+    }
     if (receiptTurnInstanceId !== null) {
       const status = await heartbeatReceiptStatus({
         runtimeRoot: request.runtime_root,
@@ -914,6 +1056,16 @@ export async function evaluateSchedulerHeartbeatCommit(
     const existingDigest = schedulerHeartbeatCommitStateDigest(existing);
     const metadata = commitMetadata(existing);
     if (metadata?.effect_id === request.effect_id) {
+      const committedInstance = typeof metadata.goal_instance_id === "string"
+        ? metadata.goal_instance_id
+        : null;
+      if (committedInstance !== goalInstanceId) {
+        return result(
+          request, path, "conflict", existing,
+          "effect_id is already bound to a scheduler commit from another Goal instance",
+          { reason_code: "goal_instance_replay_conflict" },
+        );
+      }
       if (
         metadata.operation === request.operation &&
         metadata.request_digest === fingerprint
@@ -1014,8 +1166,8 @@ export async function evaluateSchedulerHeartbeatCommit(
       );
     }
     const built = request.operation === "ack"
-      ? buildAckState(request, existing, path, fingerprint)
-      : buildHostFailureState(request, existing, path, fingerprint);
+      ? buildAckState(request, existing, path, fingerprint, goalInstanceId)
+      : buildHostFailureState(request, existing, path, fingerprint, goalInstanceId);
     if ("status" in built) return built;
     if (!request.execute) {
       return result(

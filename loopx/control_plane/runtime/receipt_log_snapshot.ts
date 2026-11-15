@@ -6,9 +6,27 @@ import { setImmediate } from "node:timers/promises";
 
 import type { JsonObject } from "../effect_program.ts";
 import { jsonObject } from "../runtime_decode.ts";
+import {
+  jsonObjectPrefixMembers,
+  utf8DecodablePrefix,
+} from "./json_line_prefix.ts";
+
+/** One complete member set recovered from a line that failed to parse. */
+export interface MalformedLineMembers {
+  readonly line: number;
+  readonly members: readonly (readonly [string, unknown])[];
+}
 
 export interface ReceiptLogSnapshot {
   readonly records: readonly JsonObject[];
+  /** Physical 1-based line number of each record, in `records` order. */
+  readonly recordLines: readonly number[];
+  /**
+   * Complete leading members of lines that were not records.  A damaged
+   * display field must not erase the identity members a writer finished before
+   * the damage; callers still decide which identities they trust.
+   */
+  readonly malformedLines: readonly MalformedLineMembers[];
   readonly firstErrorLine: number | null;
 }
 
@@ -47,6 +65,18 @@ function remember(key: string, prefix: Prefix): void {
 }
 
 /** `readonly` is erased; freeze nested values so a caller cannot poison reuse. */
+function freezeMalformed(line: MalformedLineMembers): MalformedLineMembers {
+  for (const [, value] of line.members) {
+    if (value !== null && typeof value === "object") freezeRecord(value as JsonObject);
+  }
+  return Object.freeze({
+    line: line.line,
+    members: Object.freeze(line.members.map(([key, value]) => (
+      Object.freeze([key, value] as const)
+    ))),
+  });
+}
+
 function freezeRecord(record: JsonObject): JsonObject {
   const pending: object[] = [record];
   while (pending.length > 0) {
@@ -113,22 +143,37 @@ export async function readReceiptLogSnapshot(
     prefix = reusable;
   } else {
     const records = reusable ? [...reusable.records] : [];
+    const recordLines = reusable ? [...reusable.recordLines] : [];
+    const malformedLines = reusable ? [...reusable.malformedLines] : [];
     let firstErrorLine = reusable?.firstErrorLine ?? null;
     let lines = reusable?.lines ?? 0;
     let offset = reusable?.bytes ?? 0;
     let batchStart = offset;
     while (offset < completeBytes) {
       const end = bytes.indexOf(10, offset);
-      const line = strictUtf8(bytes.subarray(offset, end));
+      const raw = bytes.subarray(offset, end);
+      const line = strictUtf8(raw);
       lines += 1;
+      let record: JsonObject | null = null;
       if (line === null) {
         firstErrorLine ??= lines;
+        // A newline-terminated row was appended by its owner; only a torn
+        // unterminated tail is excluded from identity recovery below.
+        const prefix = utf8DecodablePrefix(raw);
+        const members = prefix === null ? [] : jsonObjectPrefixMembers(prefix);
+        if (members.length > 0) malformedLines.push(freezeMalformed({ line: lines, members }));
       } else if (line.trim()) {
         try {
-          records.push(decodeLine(line, schemaVersion));
+          record = decodeLine(line, schemaVersion);
         } catch {
           firstErrorLine ??= lines;
+          const members = jsonObjectPrefixMembers(line);
+          if (members.length > 0) malformedLines.push(freezeMalformed({ line: lines, members }));
         }
+      }
+      if (record !== null) {
+        records.push(record);
+        recordLines.push(lines);
       }
       offset = end + 1;
       // Cold/rebuilt histories must let the shared server service other sockets.
@@ -138,7 +183,10 @@ export async function readReceiptLogSnapshot(
       }
     }
     prefix = Object.freeze({
-      records: Object.freeze(records), firstErrorLine, lines,
+      records: Object.freeze(records),
+      recordLines: Object.freeze(recordLines),
+      malformedLines: Object.freeze(malformedLines),
+      firstErrorLine, lines,
       bytes: completeBytes, digest: digest(bytes.subarray(0, completeBytes)),
     });
   }
@@ -147,6 +195,8 @@ export async function readReceiptLogSnapshot(
   if (tail === null) {
     return Object.freeze({
       records: prefix.records,
+      recordLines: prefix.recordLines,
+      malformedLines: prefix.malformedLines,
       firstErrorLine: prefix.firstErrorLine ?? prefix.lines + 1,
     });
   }
@@ -154,11 +204,15 @@ export async function readReceiptLogSnapshot(
   try {
     return Object.freeze({
       records: Object.freeze([...prefix.records, decodeLine(tail, schemaVersion)]),
+      recordLines: Object.freeze([...prefix.recordLines, prefix.lines + 1]),
+      malformedLines: prefix.malformedLines,
       firstErrorLine: prefix.firstErrorLine,
     });
   } catch {
     return Object.freeze({
       records: prefix.records,
+      recordLines: prefix.recordLines,
+      malformedLines: prefix.malformedLines,
       firstErrorLine: prefix.firstErrorLine ?? prefix.lines + 1,
     });
   }

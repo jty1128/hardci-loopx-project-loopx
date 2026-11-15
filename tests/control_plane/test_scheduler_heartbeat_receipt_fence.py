@@ -324,7 +324,7 @@ def test_real_compatibility_cli_survives_a_damaged_audit_row(
             b'{"schema_version":"loopx_rollout_event_v0",'
             b'"event_kind":"quota_should_run","goal_id":"needs-operator",'
             b'"agent_id":"' + SCOPED_AGENT_ID.encode() + b'",'
-            b'"run_id":"later-turn","summary":"'
+            b'"summary":"'
             b"\xff"
             b'"}\n'
         )
@@ -386,7 +386,7 @@ def test_scheduler_followup_cache_preview_cannot_poison_strict_status(
             b'{"schema_version":"loopx_rollout_event_v0",'
             b'"event_kind":"quota_should_run","goal_id":"needs-operator",'
             b'"agent_id":"' + SCOPED_AGENT_ID.encode() + b'",'
-            b'"run_id":"later-turn","summary":"'
+            b'"summary":"'
             b"\xff"
             b'"}\n'
         )
@@ -434,3 +434,134 @@ def test_scheduler_followup_cache_preview_cannot_poison_strict_status(
     )
     assert after_code == before_code
     assert after_status.get("status_projection_cache", {}).get("hit") is not True
+
+
+def _damage_committed_summary(path: Path, turn_id: str) -> None:
+    """Break one byte of a committed receipt's display summary only."""
+    lines = path.read_bytes().split(b"\n")
+    damaged = 0
+    for index, line in enumerate(lines):
+        if turn_id.encode() not in line:
+            continue
+        if b"stall=not_applicable" not in line:
+            raise AssertionError("fixture receipt has no summary to damage")
+        lines[index] = line.replace(b"stall=not_applicable", b"stall=\xffnot_applicable", 1)
+        damaged += 1
+    assert damaged == 1
+    path.write_bytes(b"\n".join(lines))
+
+
+@pytest.mark.parametrize("provider", ["file", "sqlite"])
+@pytest.mark.parametrize(
+    "command", ["scheduler-ack-current", "scheduler-fail-current"],
+)
+def test_damaged_committed_successor_still_supersedes_the_older_turn(
+    tmp_path: Path, provider: str, command: str
+) -> None:
+    registry, runtime_root, project = write_cli_fixture(
+        tmp_path / provider, scoped_agents=True, provider=provider,
+    )
+    goal_id = "needs-operator"
+    for turn_id in ("turn-1", "turn-2"):
+        code, guard = run_json_cli_result(
+            "quota",
+            "should-run",
+            "--goal-id",
+            goal_id,
+            "--agent-id",
+            SCOPED_AGENT_ID,
+            "--trae_app",
+            "--app-automation-current-rrule",
+            "FREQ=MINUTELY;INTERVAL=3",
+            "--turn-instance-id",
+            turn_id,
+            registry_path=registry,
+            runtime_root=runtime_root,
+            cwd=project,
+        )
+        assert code == 0, guard
+
+    log_path = rollout_event_log_path(runtime_root, goal_id)
+    _damage_committed_summary(log_path, "turn-2")
+
+    operation_args = ("--use-current-hint",) if command == "scheduler-ack-current" else ()
+    code, result = run_json_cli_result(
+        "quota",
+        command,
+        "--goal-id",
+        goal_id,
+        "--agent-id",
+        SCOPED_AGENT_ID,
+        "--trae_app",
+        "--turn-instance-id",
+        "turn-1",
+        "--execute",
+        *operation_args,
+        registry_path=registry,
+        runtime_root=runtime_root,
+        cwd=project,
+    )
+    # The damaged row still proves the Turn its owner committed, so the older
+    # return must not regain write authority.
+    assert code == 1, result
+    assert result["ok"] is False
+    assert result["status"] == "heartbeat_receipt_stale"
+    assert result["scheduler_state_mutated"] is False
+
+
+@pytest.mark.parametrize("provider", ["file", "sqlite"])
+def test_torn_tail_damage_does_not_manufacture_a_successor(
+    tmp_path: Path, provider: str
+) -> None:
+    registry, runtime_root, project = write_cli_fixture(
+        tmp_path / provider, scoped_agents=True, provider=provider,
+    )
+    goal_id = "needs-operator"
+    code, guard = run_json_cli_result(
+        "quota",
+        "should-run",
+        "--goal-id",
+        goal_id,
+        "--agent-id",
+        SCOPED_AGENT_ID,
+        "--trae_app",
+        "--app-automation-current-rrule",
+        "FREQ=MINUTELY;INTERVAL=3",
+        "--turn-instance-id",
+        "turn-1",
+        registry_path=registry,
+        runtime_root=runtime_root,
+        cwd=project,
+    )
+    assert code == 0, guard
+
+    log_path = rollout_event_log_path(runtime_root, goal_id)
+    with log_path.open("ab") as handle:
+        # An unterminated write may be torn or still in flight; it proves no
+        # committed admission, so it cannot retire the current receipt.
+        handle.write(
+            b'{"schema_version":"loopx_rollout_event_v0",'
+            b'"event_kind":"quota_should_run","goal_id":"needs-operator",'
+            b'"agent_id":"' + SCOPED_AGENT_ID.encode() + b'",'
+            b'"run_id":"turn-torn","summary":"\xff'
+        )
+
+    code, result = run_json_cli_result(
+        "quota",
+        "scheduler-ack-current",
+        "--goal-id",
+        goal_id,
+        "--agent-id",
+        SCOPED_AGENT_ID,
+        "--trae_app",
+        "--turn-instance-id",
+        "turn-1",
+        "--execute",
+        "--use-current-hint",
+        registry_path=registry,
+        runtime_root=runtime_root,
+        cwd=project,
+    )
+    assert code == 0, result
+    assert result["ok"] is True, result
+    assert result["scheduler_state_mutated"] is True

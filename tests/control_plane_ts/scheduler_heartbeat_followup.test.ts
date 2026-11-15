@@ -234,31 +234,28 @@ test("missing or superseded heartbeat receipt rejects before scheduler mutation"
 
 async function appendMalformedReceipt(
   runtimeRoot: string,
-  turnId: string,
+  turnId: string | null,
 ): Promise<void> {
   const path = receiptPath(runtimeRoot);
   await mkdir(dirname(path), { recursive: true });
-  // Structurally a newer receipt, but the summary carries one raw 0xff byte.
+  // Structurally a receipt-shaped row whose summary carries one raw 0xff byte.
+  // A row with a Turn identity is a committed admission whose display field
+  // was later damaged; an identity-less row is only a diagnostic.
+  const turn = turnId === null ? "" : `"run_id":"${turnId}",`;
   const head = Buffer.from(
     `{"schema_version":"loopx_rollout_event_v0","event_kind":"quota_should_run",` +
     `"goal_id":"${scope.goal_id}","agent_id":"${scope.agent_id}",` +
-    `"run_id":"${turnId}","summary":"`,
+    `${turn}"summary":"`,
   );
   await appendFile(path, Buffer.concat([head, Buffer.from([0xff]), Buffer.from('"}\n')]));
 }
 
-test("a malformed newer log row cannot block a still-valid ACK or failure", async (t) => {
+test("a damaged diagnostic row cannot block a still-valid ACK or failure", async (t) => {
   const runtimeRoot = await tempRuntime(t);
   await appendReceipt(runtimeRoot, "turn-followup-1");
   const base = request(runtimeRoot);
-  const statePath = schedulerStatePath(runtimeRoot, {
-    goalId: scope.goal_id,
-    agentId: scope.agent_id,
-    surface: scope.surface,
-    stateKey: scope.state_key,
-  });
 
-  await appendMalformedReceipt(runtimeRoot, "turn-bad-bytes");
+  await appendMalformedReceipt(runtimeRoot, null);
   const snapshot = await readGoalRolloutEventSnapshot(runtimeRoot, scope.goal_id);
   assert.equal(snapshot!.firstStrictErrorLine, 2);
   assert.deepEqual(
@@ -287,7 +284,67 @@ test("a malformed newer log row cannot block a still-valid ACK or failure", asyn
   });
   assert.equal(failure.ok, true);
   assert.equal(failure.mode, "scheduler-fail-current");
+});
 
+test("a committed successor keeps fencing after its summary is damaged", async (t) => {
+  const runtimeRoot = await tempRuntime(t);
+  await appendReceipt(runtimeRoot, "turn-followup-1");
+  const statePath = schedulerStatePath(runtimeRoot, {
+    goalId: scope.goal_id,
+    agentId: scope.agent_id,
+    surface: scope.surface,
+    stateKey: scope.state_key,
+  });
+  // A genuine successor admission whose display summary was corrupted after it
+  // committed: its finished Turn identity still owns the newer heartbeat.
+  await appendMalformedReceipt(runtimeRoot, "turn-damaged-successor");
+  const before = await readFile(statePath, "utf8").catch(() => null);
+
+  const ack = await evaluateSchedulerHeartbeatFollowup(request(runtimeRoot));
+  assert.equal(ack.ok, false);
+  assert.equal(ack.status, "heartbeat_receipt_stale");
+  const failure = await evaluateSchedulerHeartbeatFollowup({
+    ...request(runtimeRoot),
+    host_facts: {
+      ...(request(runtimeRoot).host_facts as Record<string, unknown>),
+      operation: "host_failure",
+      applied_rrule: "FREQ=MINUTELY;INTERVAL=3",
+      observed_host_rrule: "FREQ=MINUTELY;INTERVAL=3",
+      failure_kind: "timeout",
+      source: "quota_scheduler_host_update_failure",
+    },
+  });
+  assert.equal(failure.ok, false);
+  assert.equal(failure.status, "heartbeat_receipt_stale");
+  assert.equal(await readFile(statePath, "utf8").catch(() => null), before);
+
+  // A torn tail without a closing newline is not a committed admission.
+  const path = receiptPath(runtimeRoot);
+  await appendFile(path, Buffer.from(
+    `{"event_kind":"quota_should_run","goal_id":"${scope.goal_id}",` +
+    `"agent_id":"${scope.agent_id}","run_id":"turn-torn-tail","summary":"`,
+  ));
+  const torn = await evaluateSchedulerHeartbeatFollowup({
+    ...request(runtimeRoot),
+    host_facts: {
+      ...(request(runtimeRoot).host_facts as Record<string, unknown>),
+      generated_at: "2026-08-27T06:40:00Z",
+    },
+  });
+  assert.equal(torn.ok, false);
+  assert.equal(torn.status, "heartbeat_receipt_stale");
+});
+
+test("a genuinely newer receipt still fences both writebacks", async (t) => {
+  const runtimeRoot = await tempRuntime(t);
+  await appendReceipt(runtimeRoot, "turn-followup-1");
+  const base = request(runtimeRoot);
+  const statePath = schedulerStatePath(runtimeRoot, {
+    goalId: scope.goal_id,
+    agentId: scope.agent_id,
+    surface: scope.surface,
+    stateKey: scope.state_key,
+  });
   // A genuinely newer receipt still fences both writebacks.
   await appendReceipt(runtimeRoot, "turn-followup-2");
   const staleAck = await evaluateSchedulerHeartbeatFollowup({
@@ -300,7 +357,8 @@ test("a malformed newer log row cannot block a still-valid ACK or failure", asyn
   assert.equal(staleAck.ok, false);
   assert.equal(staleAck.status, "heartbeat_receipt_stale");
   assert.equal(staleAck.scheduler_state_mutated, false);
-  assert.equal(JSON.parse(await readFile(statePath, "utf8")).goal_id, scope.goal_id);
+  // The stale writeback never created scheduler state.
+  await assert.rejects(readFile(statePath, "utf8"), { code: "ENOENT" });
 });
 
 test("receipt-bound ACK rechecks freshness after waiting for the scheduler lock", async (t) => {
