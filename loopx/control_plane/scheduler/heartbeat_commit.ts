@@ -722,7 +722,7 @@ function buildAckState(
   existing: JsonObject | null,
   path: string,
   fingerprint: string,
-  goalInstanceId: string,
+  goalInstanceId: string | null,
 ): { state: JsonObject; extra: Partial<SchedulerHeartbeatCommitResult> } |
   SchedulerHeartbeatCommitResult {
   if (request.ack_needed === false && request.apply_needed === false) {
@@ -830,7 +830,7 @@ function buildHostFailureState(
   existing: JsonObject | null,
   path: string,
   fingerprint: string,
-  goalInstanceId: string,
+  goalInstanceId: string | null,
 ): { state: JsonObject; extra: Partial<SchedulerHeartbeatCommitResult> } |
   SchedulerHeartbeatCommitResult {
   if (request.apply_needed !== true) {

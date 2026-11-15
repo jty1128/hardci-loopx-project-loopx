@@ -784,7 +784,11 @@ test("a superseded Goal instance cannot overwrite or replay a newer lifetime", a
     request(runtimeRoot), options,
   );
   assert.equal(firstA.status, "written");
-  assert.equal(firstA.state?.heartbeat_commit?.goal_instance_id, instanceA);
+  assert.equal(
+    (firstA.state?.heartbeat_commit as Record<string, unknown> | undefined)
+      ?.goal_instance_id,
+    instanceA,
+  );
 
   // The project registry starts a new Goal lifetime with the same name.
   await writeGoalRegistry(t, runtimeRoot, instanceB);
@@ -801,7 +805,9 @@ test("a superseded Goal instance cannot overwrite or replay a newer lifetime", a
   assert.equal(newInstanceCommit.status, "written");
   assert.equal(newInstanceCommit.state?.last_applied_rrule, "FREQ=MINUTELY;INTERVAL=30");
   assert.equal(
-    newInstanceCommit.state?.heartbeat_commit?.goal_instance_id, instanceB,
+    (newInstanceCommit.state?.heartbeat_commit as Record<string, unknown> | undefined)
+      ?.goal_instance_id,
+    instanceB,
   );
   const committedBytes = await readFile(statePath, "utf8");
 
@@ -857,7 +863,11 @@ test("a superseded Goal instance cannot overwrite or replay a newer lifetime", a
     }), options,
   );
   assert.equal(currentA.status, "written");
-  assert.equal(currentA.state?.heartbeat_commit?.goal_instance_id, instanceA);
+  assert.equal(
+    (currentA.state?.heartbeat_commit as Record<string, unknown> | undefined)
+      ?.goal_instance_id,
+    instanceA,
+  );
 });
 
 test("a cancelled Goal lifetime and duplicate registry entries refuse writeback", async (t) => {
