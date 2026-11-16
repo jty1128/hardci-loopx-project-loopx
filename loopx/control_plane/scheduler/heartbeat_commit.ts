@@ -1009,7 +1009,10 @@ export async function evaluateSchedulerHeartbeatCommit(
             { reason_code: "heartbeat_receipt_goal_instance_superseded" },
           );
         }
-        goalInstanceId = current.goalInstanceId;
+        // An `instance` row without an id cannot be matched against the
+        // receipt's Goal reference; the null keeps the state field absent
+        // rather than writing a lifetime the registry did not name.
+        goalInstanceId = current.goalInstanceId ?? null;
       }
     }
     if (receiptTurnInstanceId !== null) {
