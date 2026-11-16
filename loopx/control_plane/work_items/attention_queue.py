@@ -344,6 +344,7 @@ def build_attention_queue(
                             context.tolerate_malformed_settlement_history
                         ),
                     ),
+                    agent_lane_id=agent_lane_id,
                 )
                 item["quota"] = context.quota_status(
                     goal,
