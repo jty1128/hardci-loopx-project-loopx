@@ -965,6 +965,21 @@ export async function evaluateSchedulerHeartbeatCommit(
     // read, so an replaced or cancelled lifetime cannot overwrite or replay a
     // newer instance's commit with the same Goal/Agent/surface/state key.
     let goalInstanceId: string | null = null;
+    if (registryPath !== null && receiptGoalRef === null) {
+      // A Goal that declares a lifetime cannot be written by a receipt that
+      // names none: an older host's report would otherwise land on whichever
+      // instance is current now.
+      const current = await readCurrentGoalInstance(
+        registryPath, request.scope.goalId,
+      );
+      if (current.kind === "instance") {
+        return result(
+          request, path, "conflict", existing,
+          "scheduler writeback from this Goal lifetime must name the current Goal reference",
+          { reason_code: "heartbeat_receipt_goal_ref_missing" },
+        );
+      }
+    }
     if (registryPath !== null && receiptGoalRef !== null) {
       const current = await readCurrentGoalInstance(
         registryPath, request.scope.goalId,

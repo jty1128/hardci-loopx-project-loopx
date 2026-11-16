@@ -908,3 +908,32 @@ test("a cancelled Goal lifetime and duplicate registry entries refuse writeback"
   });
   assert.equal(legacy.status, "written");
 });
+
+test("a lifetime-scoped Goal refuses a receipt that names no Goal reference", async (t) => {
+  const runtimeRoot = await tempRuntime(t);
+  const instanceA = `ginst_${"d".repeat(32)}`;
+  const registryPath = await writeGoalRegistry(t, runtimeRoot, instanceA);
+  const statePath = schedulerStatePath(runtimeRoot, {
+    goalId: scope.goal_id,
+    agentId: scope.agent_id,
+    surface: scope.surface,
+    stateKey: scope.state_key,
+  });
+
+  const unnamed = await evaluateSchedulerHeartbeatCommit(request(runtimeRoot), {
+    registryPath,
+  });
+  assert.equal(unnamed.status, "conflict");
+  assert.equal(unnamed.reason_code, "heartbeat_receipt_goal_ref_missing");
+  await assert.rejects(readFile(statePath, "utf8"), { code: "ENOENT" });
+
+  // An old-style Goal keeps its goal-scoped path.
+  await writeFile(registryPath, JSON.stringify([
+    { schema_version: "loopx_project_registry_envelope_v1" },
+    { goals: [{ id: scope.goal_id, status: "active" }] },
+  ]), "utf8");
+  const legacy = await evaluateSchedulerHeartbeatCommit(request(runtimeRoot), {
+    registryPath,
+  });
+  assert.equal(legacy.status, "written");
+});
