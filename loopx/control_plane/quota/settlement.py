@@ -152,6 +152,7 @@ class QuotaSpendPrecheck:
     settlement: SettlementResult[dict[str, Any]]
     progress: dict[str, Any] | None
     spend_run_present: bool
+    spend_request_rejection: SettlementResult[dict[str, Any]] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +180,7 @@ class QuotaSettlementReadback:
     native_child_admission: dict[str, Any] | None = None
     heartbeat_reentry_qualification: dict[str, Any] | None = None
     successor_replan_pending: bool = False
+    replan_execution_pending: bool = False
 
 
 def render_owed_host_command(argv: list[str]) -> str:
@@ -424,6 +426,7 @@ def read_quota_spend_precheck(
     allow_unbound_binding: bool = False,
     registry_path: Path | None = None,
     goal_ref: Mapping[str, Any] | None = None,
+    spend_request: Mapping[str, Any] | None = None,
 ) -> QuotaSpendPrecheck | None:
     """Read the identity and replay controls before building a fresh preview."""
 
@@ -438,6 +441,7 @@ def read_quota_spend_precheck(
             "infer_turn_instance_id": infer_turn_instance_id,
             "allow_unbound_binding": allow_unbound_binding,
             "spend_precheck": True,
+            **({"spend_request": dict(spend_request)} if spend_request is not None else {}),
         },
         registry_path=registry_path,
         goal_ref=goal_ref,
@@ -452,6 +456,10 @@ def read_quota_spend_precheck(
         settlement=_readback_result(payload.get("settlement")),
         progress=_optional_readback_record(payload.get("progress")),
         spend_run_present=spend_run_present,
+        spend_request_rejection=(
+            _readback_result(payload["spend_request_rejection"])
+            if "spend_request_rejection" in payload else None
+        ),
     )
 
 
@@ -546,6 +554,7 @@ def read_heartbeat_settlement(
         native_child_admission=_optional_readback_record(payload.get("native_child_admission")),
         heartbeat_reentry_qualification=_optional_readback_record(payload.get("heartbeat_reentry_qualification")),
         successor_replan_pending=payload.get("successor_replan_pending") is True,
+        replan_execution_pending=payload.get("replan_execution_pending") is True,
         spend_run=_optional_readback_record(payload.get("spend_run")),
         heartbeat_receipt=_optional_readback_record(payload.get("heartbeat_receipt")),
         writeback_event=_optional_readback_record(payload.get("writeback_event")),

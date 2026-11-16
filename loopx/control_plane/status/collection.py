@@ -193,6 +193,7 @@ def collect_status(
             tolerate_malformed_settlement_history
             or context.tolerate_malformed_settlement_history
         ),
+        agent_lane_id=agent_lane_id,
     )
     # No later projection consumes the shared status snapshot.
     del todo_snapshot

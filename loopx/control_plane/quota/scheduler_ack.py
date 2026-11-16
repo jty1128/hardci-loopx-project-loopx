@@ -189,15 +189,25 @@ def _run_native_followup(
     goal_ref: Mapping[str, object] | None = None,
     registry_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Decision-free compatibility transport for in-process Python callers."""
+    """Decision-free compatibility transport for in-process Python callers.
 
+    A receipt-bound Turn keeps the native transaction as the single owner of
+    the missing/stale/superseded receipt fence: it rejects before any
+    scheduler mutation instead of rebuilding a second staleness rule here.
+    """
+
+    receipt_turn_instance_id = (
+        str(turn_instance_id).strip() or None
+        if turn_instance_id is not None
+        else None
+    )
     request = {
         "schema_version": _FOLLOWUP_REQUEST_SCHEMA,
         "runtime_root": str(runtime_root),
         "registry_path": str(registry_path) if registry_path is not None else None,
         "goal_ref": dict(goal_ref) if goal_ref is not None else None,
-        "turn_instance_id": turn_instance_id,
-        "require_heartbeat_receipt": bool(turn_instance_id),
+        "turn_instance_id": receipt_turn_instance_id,
+        "require_heartbeat_receipt": receipt_turn_instance_id is not None,
         "before": before,
         "host_facts": host_facts,
         "use_current_hint": use_current_hint,
