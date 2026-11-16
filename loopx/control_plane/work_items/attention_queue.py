@@ -191,6 +191,7 @@ def build_attention_queue(
     goal_id_filter: str | None = None,
     include_stopped_goal_context: bool = False,
     include_goal_channel_projection: bool = True,
+    agent_lane_id: str | None = None,
 ) -> dict[str, Any]:
     """Build the executable attention queue or a stopped-Goal archive view.
 

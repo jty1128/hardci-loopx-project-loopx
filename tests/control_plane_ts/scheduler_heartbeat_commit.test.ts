@@ -16,6 +16,7 @@ import {
   normalizeSchedulerState,
   schedulerStatePath,
 } from "../../loopx/control_plane/scheduler/state_store.ts";
+import { withFileMutationLock } from "../../loopx/control_plane/effect_runtime_io.ts";
 import type { JsonObject } from "../../loopx/control_plane/effect_program.ts";
 
 const scope = {
@@ -764,6 +765,41 @@ async function writeGoalRegistry(
   t.after(() => rm(path, { force: true }));
   return path;
 }
+
+test("a Goal recreation that publishes during the commit cannot be overwritten", async (t) => {
+  const runtimeRoot = await tempRuntime(t);
+  const instanceA = `ginst_${"a".repeat(32)}`;
+  const instanceB = `ginst_${"b".repeat(32)}`;
+  const goalRefA = { goal_id: scope.goal_id, goal_instance_id: instanceA };
+  const registryPath = await writeGoalRegistry(t, runtimeRoot, instanceA);
+  const options = { registryPath, heartbeatReceiptGoalRef: goalRefA };
+  const first = await evaluateSchedulerHeartbeatCommit(request(runtimeRoot), options);
+  assert.equal(first.status, "written");
+  const statePath = schedulerStatePath(runtimeRoot, {
+    goalId: scope.goal_id,
+    agentId: scope.agent_id,
+    surface: scope.surface,
+    stateKey: scope.state_key,
+  });
+  const committedBytes = await readFile(statePath, "utf8");
+
+  // Hold the marker a recreation takes while it publishes the new lifetime, so
+  // the commit reads instance A and only then sees instance B.
+  let late: Promise<Awaited<ReturnType<typeof evaluateSchedulerHeartbeatCommit>>> | null = null;
+  await withFileMutationLock(registryPath, async () => {
+    late = evaluateSchedulerHeartbeatCommit(request(runtimeRoot, {
+      effect_id: "heartbeat-effect-late-a",
+      applied_rrule: "FREQ=MINUTELY;INTERVAL=15",
+      expected_state_digest: first.state_digest,
+    }), options);
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    await writeGoalRegistry(t, runtimeRoot, instanceB);
+  });
+  const lateResult = await late!;
+  assert.equal(lateResult.status, "conflict");
+  assert.equal(lateResult.reason_code, "heartbeat_receipt_goal_instance_superseded");
+  assert.equal(await readFile(statePath, "utf8"), committedBytes);
+});
 
 test("a superseded Goal instance cannot overwrite or replay a newer lifetime", async (t) => {
   const runtimeRoot = await tempRuntime(t);

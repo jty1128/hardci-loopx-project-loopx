@@ -908,6 +908,133 @@ function buildHostFailureState(
   };
 }
 
+interface GoalLifetimeRejection {
+  readonly kind: "reject";
+  readonly message: string;
+  readonly reasonCode: string;
+}
+
+type GoalLifetimeDecision =
+  | { readonly kind: "accept"; readonly goalInstanceId: string | null }
+  | GoalLifetimeRejection;
+
+/**
+ * Which Goal lifetime the project registry lets this commit write.
+ *
+ * A Goal that declares a lifetime cannot be written by a receipt that names
+ * none: an older host's report would otherwise land on whichever instance is
+ * current now.  A registry without instance identity keeps the established
+ * goal-scoped path.
+ */
+function decideGoalLifetime(
+  current: CurrentGoalInstance,
+  receiptGoalRef: JsonObject | null,
+): GoalLifetimeDecision {
+  if (receiptGoalRef === null) {
+    return current.kind === "instance"
+      ? {
+        kind: "reject",
+        message:
+          "scheduler writeback from this Goal lifetime must name the current Goal reference",
+        reasonCode: "heartbeat_receipt_goal_ref_missing",
+      }
+      : { kind: "accept", goalInstanceId: null };
+  }
+  switch (current.kind) {
+    case "absent":
+      return {
+        kind: "reject",
+        message:
+          "scheduler writeback requires the registered Goal; it is not in the project registry",
+        reasonCode: "goal_instance_absent",
+      };
+    case "unverifiable":
+      return {
+        kind: "reject",
+        message: `the current Goal lifetime is not verifiable from the project registry: ${
+          current.issue ?? "unknown registry state"
+        }`,
+        reasonCode: "goal_instance_unverifiable",
+      };
+    case "ambiguous":
+      return {
+        kind: "reject",
+        message: `the current Goal lifetime is not verifiable from the project registry: ${
+          current.issue ?? "duplicate entries"
+        }`,
+        reasonCode: "goal_instance_ambiguous",
+      };
+    case "instance":
+      if (current.active !== true) {
+        return {
+          kind: "reject",
+          message:
+            "the Goal is not active in the project registry; refusing scheduler writeback from its previous lifetime",
+          reasonCode: "goal_instance_inactive",
+        };
+      }
+      if (receiptGoalRef.goal_instance_id !== current.goalInstanceId) {
+        return {
+          kind: "reject",
+          message:
+            "heartbeat receipt belongs to a superseded Goal instance; refusing scheduler writeback",
+          reasonCode: "heartbeat_receipt_goal_instance_superseded",
+        };
+      }
+      // An `instance` row without an id cannot be matched against the receipt's
+      // Goal reference; the null keeps the state field absent rather than
+      // writing a lifetime the registry did not name.
+      return { kind: "accept", goalInstanceId: current.goalInstanceId ?? null };
+    case "legacy":
+      return { kind: "accept", goalInstanceId: null };
+  }
+}
+
+/** Registry transactions hold this marker across their whole read-modify-write. */
+const GOAL_REGISTRY_FENCE_TIMEOUT_MS = 60_000;
+
+/**
+ * Rename scheduler state only while the registry still names its lifetime.
+ *
+ * The read above is a fast rejection; this fence is the authoritative one.
+ * Python registry transactions take the same cross-runtime mutation marker
+ * (`<registry>.ts-effect.lock`), so a Goal recreation either publishes its new
+ * lifetime before this read or waits for the state rename to finish.  Without
+ * the marker a recreation could land between the two and let a superseded
+ * lifetime overwrite the state its replacement already wrote.
+ */
+async function writeStateUnderRegistryFence(params: {
+  registryPath: string | null;
+  goalId: string;
+  receiptGoalRef: JsonObject | null;
+  goalInstanceId: string | null;
+  write: () => Promise<void>;
+}): Promise<GoalLifetimeRejection | null> {
+  const fenced = async (): Promise<GoalLifetimeRejection | null> => {
+    if (params.registryPath !== null) {
+      const current = await readCurrentGoalInstance(
+        params.registryPath, params.goalId,
+      );
+      const lifetime = decideGoalLifetime(current, params.receiptGoalRef);
+      if (lifetime.kind === "reject") return lifetime;
+      if (lifetime.goalInstanceId !== params.goalInstanceId) {
+        return {
+          kind: "reject",
+          message:
+            "the Goal lifetime changed before the scheduler commit was written; refusing scheduler writeback",
+          reasonCode: "heartbeat_receipt_goal_instance_superseded",
+        };
+      }
+    }
+    await params.write();
+    return null;
+  };
+  if (params.registryPath === null) return await fenced();
+  return await withFileMutationLock(
+    params.registryPath, fenced, GOAL_REGISTRY_FENCE_TIMEOUT_MS,
+  );
+}
+
 export async function evaluateSchedulerHeartbeatCommit(
   value: unknown,
   options: SchedulerHeartbeatCommitOptions = {},
@@ -965,70 +1092,25 @@ export async function evaluateSchedulerHeartbeatCommit(
     // read, so an replaced or cancelled lifetime cannot overwrite or replay a
     // newer instance's commit with the same Goal/Agent/surface/state key.
     let goalInstanceId: string | null = null;
-    if (registryPath !== null && receiptGoalRef === null) {
-      // A Goal that declares a lifetime cannot be written by a receipt that
-      // names none: an older host's report would otherwise land on whichever
-      // instance is current now.
+    if (registryPath !== null) {
+      // One owner decides which Goal lifetime may still write scheduler state.
+      // The registry is read under the state lock, before any receipt or
+      // replay read, so an replaced or cancelled lifetime cannot overwrite or
+      // replay a newer instance's commit with the same Goal/Agent/surface/state
+      // key.  The rename repeats the same decision under the registry marker
+      // lock, because a Goal recreation can publish a new lifetime while this
+      // commit is still preparing.
       const current = await readCurrentGoalInstance(
         registryPath, request.scope.goalId,
       );
-      if (current.kind === "instance") {
+      const lifetime = decideGoalLifetime(current, receiptGoalRef);
+      if (lifetime.kind === "reject") {
         return result(
-          request, path, "conflict", existing,
-          "scheduler writeback from this Goal lifetime must name the current Goal reference",
-          { reason_code: "heartbeat_receipt_goal_ref_missing" },
+          request, path, "conflict", existing, lifetime.message,
+          { reason_code: lifetime.reasonCode },
         );
       }
-    }
-    if (registryPath !== null && receiptGoalRef !== null) {
-      const current = await readCurrentGoalInstance(
-        registryPath, request.scope.goalId,
-      );
-      if (current.kind === "absent") {
-        return result(
-          request, path, "conflict", existing,
-          "scheduler writeback requires the registered Goal; it is not in the project registry",
-          { reason_code: "goal_instance_absent" },
-        );
-      }
-      if (current.kind === "unverifiable") {
-        return result(
-          request, path, "conflict", existing,
-          `the current Goal lifetime is not verifiable from the project registry: ${
-            current.issue ?? "unknown registry state"
-          }`,
-          { reason_code: "goal_instance_unverifiable" },
-        );
-      }
-      if (current.kind === "ambiguous") {
-        return result(
-          request, path, "conflict", existing,
-          `the current Goal lifetime is not verifiable from the project registry: ${
-            current.issue ?? "duplicate entries"
-          }`,
-          { reason_code: "goal_instance_ambiguous" },
-        );
-      }
-      if (current.kind === "instance") {
-        if (current.active !== true) {
-          return result(
-            request, path, "conflict", existing,
-            "the Goal is not active in the project registry; refusing scheduler writeback from its previous lifetime",
-            { reason_code: "goal_instance_inactive" },
-          );
-        }
-        if (receiptGoalRef.goal_instance_id !== current.goalInstanceId) {
-          return result(
-            request, path, "conflict", existing,
-            "heartbeat receipt belongs to a superseded Goal instance; refusing scheduler writeback",
-            { reason_code: "heartbeat_receipt_goal_instance_superseded" },
-          );
-        }
-        // An `instance` row without an id cannot be matched against the
-        // receipt's Goal reference; the null keeps the state field absent
-        // rather than writing a lifetime the registry did not name.
-        goalInstanceId = current.goalInstanceId ?? null;
-      }
+      goalInstanceId = lifetime.goalInstanceId;
     }
     if (receiptTurnInstanceId !== null) {
       const status = await heartbeatReceiptStatus({
@@ -1197,7 +1279,25 @@ export async function evaluateSchedulerHeartbeatCommit(
         built.extra,
       );
     }
-    await atomicWriteJson(path, stableValue(built.state) as JsonObject);
+    const fence = await writeStateUnderRegistryFence({
+      registryPath,
+      goalId: request.scope.goalId,
+      receiptGoalRef,
+      goalInstanceId,
+      write: async () => {
+        await atomicWriteJson(path, stableValue(built.state) as JsonObject);
+      },
+    });
+    if (fence !== null) {
+      return result(
+        request,
+        path,
+        "conflict",
+        existing,
+        fence.message,
+        { reason_code: fence.reasonCode },
+      );
+    }
     return result(
       request,
       path,
