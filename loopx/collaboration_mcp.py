@@ -309,10 +309,14 @@ class Delegations:
     def __init__(self, root: Path, registry: Path, goal_id: str, agent_id: str, config: Path):
         self.root, self.registry = root.resolve(), registry.resolve()
         self.goal_id, self.agent_id, self.config = goal_id, agent_id, config.resolve()
-        self.goal_ref = capture_collaboration_goal_ref(
-            self.registry,
-            goal_id=self.goal_id,
-            agent_id=self.agent_id,
+        self.goal_ref = (
+            capture_collaboration_goal_ref(
+                self.registry,
+                goal_id=self.goal_id,
+                agent_id=self.agent_id,
+            )
+            if self.registry.is_file()
+            else None
         )
 
     def binding(self, binding_id: str, *, require_active: bool = False) -> dict:
