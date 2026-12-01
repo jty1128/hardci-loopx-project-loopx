@@ -189,6 +189,26 @@ def load_project_registry(path: Path) -> dict[str, Any]:
     return _read_document(path.expanduser()).payload
 
 
+def load_project_registry_with_witness(
+    path: Path,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Read one registry snapshot and its exact-byte source witness.
+
+    Unlike a registry transaction, this read acquires no writer lock. It is
+    for read-only planning; mutations must recheck the source under their
+    transaction before committing.
+    """
+
+    resolved = path.expanduser().resolve()
+    raw_bytes = resolved.read_bytes()
+    payload = decode_project_registry(raw_bytes)
+    witness = {
+        "path": str(resolved),
+        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+    }
+    return payload, witness
+
+
 def decode_project_registry(raw_bytes: bytes) -> dict[str, Any]:
     """Decode one project-registry snapshot without rereading its path."""
 
