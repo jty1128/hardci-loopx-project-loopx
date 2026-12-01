@@ -15,30 +15,21 @@ from ..presentation.renderers.turn_envelope_markdown import (
 
 
 def project_turn_plan_inspection(plan: dict[str, Any], runtime_root: Path) -> None:
-    """Copy display fields from the original Python values, then pin the rest."""
+    """Retain the complete plan and publish a read-only source recovery ref.
+
+    Inspection output keeps the full work contract (one source, no
+    compaction). Execution still requires its explicit run-once surface.
+    """
     paths = plan.pop("_inspection_paths", None)
     if not paths or not plan.get("ok"):
         return
     source = plan["work_contract"]
-    preview: dict[str, Any] = {}
-    for path in paths:
-        value = source
-        for field in path:
-            if not isinstance(value, dict) or field not in value:
-                break
-            value = value[field]
-        else:
-            target = preview
-            for field in path[:-1]:
-                target = target.setdefault(field, {})
-            target[path[-1]] = value
 
     from .context_machine import capture_context_recovery
 
     detail = capture_context_recovery(source, runtime_root=runtime_root, index_and_select=False)
     if detail.get("available") is False:
         return  # The original complete plan is the fallback.
-    plan["work_contract"] = preview
     plan["detail_ref"] = {**detail, "instruction": (
         "This inspection shows the current decision and authoring guidance. "
         "Before a decision or action that depends on other Goal requirements or evidence, "
