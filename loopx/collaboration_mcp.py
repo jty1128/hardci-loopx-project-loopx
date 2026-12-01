@@ -309,11 +309,17 @@ class Delegations:
     def __init__(self, root: Path, registry: Path, goal_id: str, agent_id: str, config: Path):
         self.root, self.registry = root.resolve(), registry.resolve()
         self.goal_id, self.agent_id, self.config = goal_id, agent_id, config.resolve()
-        self.goal_ref = capture_collaboration_goal_ref(
-            self.registry,
-            goal_id=self.goal_id,
-            agent_id=self.agent_id,
-        )
+        self._goal_ref = None
+
+    @property
+    def goal_ref(self) -> dict[str, str] | None:
+        if self._goal_ref is None:
+            self._goal_ref = capture_collaboration_goal_ref(
+                self.registry,
+                goal_id=self.goal_id,
+                agent_id=self.agent_id,
+            )
+        return self._goal_ref
 
     def binding(self, binding_id: str, *, require_active: bool = False) -> dict:
         _goal(self.registry, self.goal_id, self.agent_id, require_active=require_active)
