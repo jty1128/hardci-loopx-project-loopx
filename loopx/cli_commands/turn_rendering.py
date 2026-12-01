@@ -15,30 +15,36 @@ from ..presentation.renderers.turn_envelope_markdown import (
 
 
 def project_turn_plan_inspection(plan: dict[str, Any], runtime_root: Path) -> None:
-    """Copy display fields from the original Python values, then pin the rest."""
+    """Compact only staged replan contracts; ordinary plans stay exact."""
     paths = plan.pop("_inspection_paths", None)
     if not paths or not plan.get("ok"):
         return
     source = plan["work_contract"]
+    compact_replan = (
+        source.get("effective_action") == "autonomous_replan_required"
+        and isinstance(source.get("replan_action_packet"), dict)
+    )
     preview: dict[str, Any] = {}
-    for path in paths:
-        value = source
-        for field in path:
-            if not isinstance(value, dict) or field not in value:
-                break
-            value = value[field]
-        else:
-            target = preview
-            for field in path[:-1]:
-                target = target.setdefault(field, {})
-            target[path[-1]] = value
+    if compact_replan:
+        for path in paths:
+            value = source
+            for field in path:
+                if not isinstance(value, dict) or field not in value:
+                    break
+                value = value[field]
+            else:
+                target = preview
+                for field in path[:-1]:
+                    target = target.setdefault(field, {})
+                target[path[-1]] = value
 
     from .context_machine import capture_context_recovery
 
     detail = capture_context_recovery(source, runtime_root=runtime_root, index_and_select=False)
     if detail.get("available") is False:
         return  # The original complete plan is the fallback.
-    plan["work_contract"] = preview
+    if compact_replan:
+        plan["work_contract"] = preview
     plan["detail_ref"] = {**detail, "instruction": (
         "This inspection shows the current decision and authoring guidance. "
         "Before a decision or action that depends on other Goal requirements or evidence, "
