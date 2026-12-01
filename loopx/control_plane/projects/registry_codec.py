@@ -189,6 +189,22 @@ def load_project_registry(path: Path) -> dict[str, Any]:
     return _read_document(path.expanduser()).payload
 
 
+def project_registry_read_witness(path: Path) -> dict[str, str]:
+    """Identify the exact existing bytes of a project registry without a writer lock.
+
+    Plan/admission-side counterpart to
+    ``ProjectRegistryTransaction.source_read_witness``: the digest is an
+    observation, not a mutation permission. Consumers recheck it under the
+    real writer lock before any independent commit or side effect.
+    """
+
+    expanded = path.expanduser()
+    return {
+        "path": str(expanded.resolve()),
+        "sha256": hashlib.sha256(expanded.read_bytes()).hexdigest(),
+    }
+
+
 def decode_project_registry(raw_bytes: bytes) -> dict[str, Any]:
     """Decode one project-registry snapshot without rereading its path."""
 

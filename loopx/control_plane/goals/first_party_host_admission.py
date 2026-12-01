@@ -15,6 +15,7 @@ from ..effect_runtime import effect_runtime_result
 from ..projects.registry_codec import (
     SOURCE_SESSION_PROFILE_ID,
     load_project_registry,
+    project_registry_read_witness,
     project_registry_transaction,
 )
 from ..effect_program import TurnProviderStepKind
@@ -296,28 +297,24 @@ class FirstPartyHostGoalAdmission:
                 == SOURCE_SESSION_PROFILE_ID
             )
             if not source_profile:
-                with project_registry_transaction(
-                    requested_registry, operation="first_party_host_launch_capture",
-                ) as transaction:
-                    legacy_registry_witness = transaction.source_read_witness()
-                    source_registry = _legacy_source_registry(
-                        transaction.payload_copy(), goal_id, requested_registry,
-                    )
+                legacy_registry_witness = project_registry_read_witness(
+                    requested_registry
+                )
+                source_registry = _legacy_source_registry(
+                    load_project_registry(requested_registry), goal_id, requested_registry,
+                )
                 if source_registry is not None:
                     try:
-                        with project_registry_transaction(
-                            source_registry, operation="first_party_host_launch_source_capture",
-                        ) as transaction:
-                            # The existing source route names its owning project,
-                            # not another mirror. Reject cycles/chains before any
-                            # nested lifetime lock, including a self reference.
-                            if _legacy_source_registry(transaction.payload_copy(), goal_id, source_registry) is not None:
-                                raise FirstPartyHostRuntimeRejected("goal_authority_unavailable")
-                            legacy_source_admission = cls(
-                                registry_path=source_registry, goal_id=goal_id,
-                                planned_goal_ref=None, source_profile=False,
-                                legacy_registry_witness=transaction.source_read_witness(),
-                            )
+                        # The existing source route names its owning project,
+                        # not another mirror. Reject cycles/chains before any
+                        # nested lifetime lock, including a self reference.
+                        if _legacy_source_registry(load_project_registry(source_registry), goal_id, source_registry) is not None:
+                            raise FirstPartyHostRuntimeRejected("goal_authority_unavailable")
+                        legacy_source_admission = cls(
+                            registry_path=source_registry, goal_id=goal_id,
+                            planned_goal_ref=None, source_profile=False,
+                            legacy_registry_witness=project_registry_read_witness(source_registry),
+                        )
                     except (OSError, TypeError, ValueError) as exc:
                         raise FirstPartyHostRuntimeRejected("goal_authority_unavailable") from exc
         return cls(
